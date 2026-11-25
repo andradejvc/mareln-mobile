@@ -1,5 +1,4 @@
-// Tela de configurações da conta do usuário
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,13 +10,15 @@ import { radius, spacing, typography } from '@/theme';
 export default function AccountSettingsPage() {
   const router = useRouter();
   const { user, updateUser, signOut, theme } = useApp();
-
-  // Estados do formulário de dados cadastrais
   const [name, setName] = useState(user?.name || '');
   const [email, setEmail] = useState(user?.email || '');
   const [saving, setSaving] = useState(false);
 
-  // Salvar alterações de nome e e-mail
+  useEffect(() => {
+    setName(user?.name || '');
+    setEmail(user?.email || '');
+  }, [user?.name, user?.email]);
+
   const handleSaveProfile = async () => {
     try {
       setSaving(true);
@@ -30,7 +31,6 @@ export default function AccountSettingsPage() {
     }
   };
 
-  // Diálogo de confirmação para logout
   const handleLogout = () => {
     Alert.alert('Sair da conta', 'Tem certeza que deseja encerrar sua sessão?', [
       { text: 'Cancelar', style: 'cancel' },
@@ -38,8 +38,12 @@ export default function AccountSettingsPage() {
         text: 'Sair',
         style: 'destructive',
         onPress: async () => {
-          await signOut();
-          router.replace('/' as any);
+          try {
+            await signOut();
+            router.replace('/' as any);
+          } catch (error) {
+            Alert.alert('Erro', error instanceof Error ? error.message : 'Não foi possível encerrar a sessão.');
+          }
         },
       },
     ]);
@@ -50,11 +54,7 @@ export default function AccountSettingsPage() {
       style={[styles.page, { backgroundColor: theme.background }]}
       contentContainerStyle={styles.content}
     >
-      {/* Botão de retorno */}
-      <Text
-        onPress={() => router.back()}
-        style={[styles.back, { color: theme.primary }]}
-      >
+      <Text onPress={() => router.back()} style={[styles.back, { color: theme.primary }]}>
         ‹ Voltar para o perfil
       </Text>
 
@@ -63,16 +63,7 @@ export default function AccountSettingsPage() {
         Gerencie seus dados pessoais, senha e sessão.
       </Text>
 
-      {/* Seção 1: Alterar informações pessoais */}
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.card,
-            borderColor: theme.border,
-          },
-        ]}
-      >
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <Text style={[styles.cardTitle, { color: theme.text }]}>Alterar informações</Text>
         <InputField
           label="Nome completo"
@@ -80,6 +71,7 @@ export default function AccountSettingsPage() {
           onChangeText={setName}
           placeholder="Seu nome completo"
           autoCapitalize="words"
+          maxLength={60}
         />
         <InputField
           label="E-mail"
@@ -88,6 +80,7 @@ export default function AccountSettingsPage() {
           placeholder="seu@email.com"
           keyboardType="email-address"
           autoCapitalize="none"
+          autoCorrect={false}
         />
         <PrimaryButton
           title="Salvar alterações"
@@ -97,25 +90,10 @@ export default function AccountSettingsPage() {
         />
       </View>
 
-      {/* Seção 2: Alterar senha */}
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.card,
-            borderColor: theme.border,
-          },
-        ]}
-      >
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <Text style={[styles.cardTitle, { color: theme.text }]}>Segurança</Text>
         <Pressable
-          style={[
-            styles.optionRow,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-            },
-          ]}
+          style={[styles.optionRow, { backgroundColor: theme.surface, borderColor: theme.border }]}
           onPress={() => router.push('/alterar-senha' as any)}
         >
           <View style={styles.optionLeft}>
@@ -126,25 +104,10 @@ export default function AccountSettingsPage() {
         </Pressable>
       </View>
 
-      {/* Seção 3: Sair da conta */}
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.card,
-            borderColor: theme.border,
-          },
-        ]}
-      >
+      <View style={[styles.card, { backgroundColor: theme.card, borderColor: theme.border }]}>
         <Text style={[styles.cardTitle, { color: theme.text }]}>Sessão</Text>
         <Pressable
-          style={[
-            styles.optionRow,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.secondary,
-            },
-          ]}
+          style={[styles.optionRow, { backgroundColor: theme.surface, borderColor: theme.secondary }]}
           onPress={handleLogout}
         >
           <View style={styles.optionLeft}>
@@ -159,13 +122,8 @@ export default function AccountSettingsPage() {
 }
 
 const styles = StyleSheet.create({
-  page: {
-    flex: 1,
-  },
-  content: {
-    padding: spacing.xl,
-    paddingBottom: 40,
-  },
+  page: { flex: 1 },
+  content: { padding: spacing.xl, paddingBottom: 40 },
   back: {
     fontWeight: typography.fontWeight.heavy,
     fontSize: typography.fontSize.md,
@@ -192,9 +150,7 @@ const styles = StyleSheet.create({
     fontWeight: typography.fontWeight.heavy,
     marginBottom: spacing.xs,
   },
-  saveButton: {
-    marginTop: spacing.sm,
-  },
+  saveButton: { marginTop: spacing.sm },
   optionRow: {
     borderRadius: radius.md,
     padding: 15,
@@ -203,11 +159,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     borderWidth: 1,
   },
-  optionLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
+  optionLeft: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   optionText: {
     fontSize: typography.fontSize.md,
     fontWeight: typography.fontWeight.heavy,

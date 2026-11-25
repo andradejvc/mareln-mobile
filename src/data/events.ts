@@ -9,7 +9,7 @@ export const cities: City[] = ['Caraguatatuba', 'São Sebastião', 'Ilhabela', '
 export const categories: Category[] = ['Música', 'Cultura', 'Esporte', 'Natureza', 'Feira', 'Gastronomia'];
 
 // Flag para ativar ou desativar dados estáticos de fallback
-export const USE_STATIC_FALLBACK = true;
+export const USE_STATIC_FALLBACK = false;
 
 // Eventos estáticos de demonstração
 export const STATIC_FALLBACK_EVENTS: EventItem[] = [

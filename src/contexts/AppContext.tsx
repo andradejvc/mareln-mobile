@@ -1,4 +1,3 @@
-// Contexto global da aplicação
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useColorScheme } from 'react-native';
 import {
@@ -16,11 +15,19 @@ import {
   type StoredUser,
 } from '@/services/storage';
 import { fetchEvents, fetchEventById } from '@/services/api';
+import {
+  ApiRequestError,
+  loginUser,
+  refreshAuthSession,
+  registerUser,
+  updatePassword as requestPasswordUpdate,
+  updateProfile as requestProfileUpdate,
+  type AuthSessionResponse,
+} from '../services/auth';
 import { STATIC_FALLBACK_EVENTS, USE_STATIC_FALLBACK } from '@/data/events';
 import { darkTheme, lightTheme, type AppTheme } from '@/theme';
 import type { EventItem } from '@/types/event';
 
-// Tipagem do contexto
 type AppContextValue = {
   user: StoredUser | null;
   favorites: number[];
@@ -34,6 +41,7 @@ type AppContextValue = {
   theme: AppTheme;
   toggleTheme: () => void;
   updateUser: (name: string, email: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   toggleFavorite: (id: number) => void;
   toggleConfirmedPresence: (id: number) => void;
   markNotificationAsRead: (id: number) => void;
@@ -47,8 +55,8 @@ type AppContextValue = {
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Provedor de dados da aplicação
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const systemColorScheme = useColorScheme();
   const [user, setUser] = useState<StoredUser | null>(null);
@@ -56,36 +64,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [confirmedEvents, setConfirmedEvents] = useState<number[]>([1]);
   const [notifications, setNotifications] = useState<StoredNotification[]>([]);
   const [ready, setReady] = useState(false);
-
-  // Controle de tema: manual ou herdado do navegador/sistema
   const [manualTheme, setManualTheme] = useState<'light' | 'dark' | null>(null);
 
-  // Lista de eventos e estados de requisição
   const [events, setEvents] = useState<EventItem[]>(() =>
     USE_STATIC_FALLBACK ? STATIC_FALLBACK_EVENTS : []
   );
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [eventsError, setEventsError] = useState<string | null>(null);
 
-  // Define se está escuro com base na preferência manual ou no navegador
   const isDark = useMemo(() => {
-    if (manualTheme !== null) {
-      return manualTheme === 'dark';
-    }
+    if (manualTheme !== null) return manualTheme === 'dark';
     return systemColorScheme === 'dark';
   }, [manualTheme, systemColorScheme]);
 
-  // Objeto de tema ativo
   const theme = useMemo(() => (isDark ? darkTheme : lightTheme), [isDark]);
 
-  // Alternar tema claro e escuro
   const toggleTheme = useCallback(() => {
     const nextMode = isDark ? 'light' : 'dark';
     setManualTheme(nextMode);
     void writeThemePreference(nextMode);
   }, [isDark]);
 
-  // Busca de eventos na API HTTP
   const refreshEvents = useCallback(async () => {
     setLoadingEvents(true);
     try {
@@ -96,50 +95,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       } else if (!USE_STATIC_FALLBACK) {
         setEvents([]);
       }
-    } catch (err: any) {
-      setEventsError(err?.message || 'Falha ao conectar com o servidor da API.');
-      if (!USE_STATIC_FALLBACK) {
-        setEvents([]);
-      }
+    } catch (error) {
+      setEventsError(error instanceof Error ? error.message : 'Falha ao conectar com o servidor da API.');
+      if (!USE_STATIC_FALLBACK) setEvents([]);
     } finally {
       setLoadingEvents(false);
     }
   }, []);
 
-  // Obter evento por ID no estado local
   const getEventById = useCallback(
-    (id: number): EventItem | undefined => {
-      return events.find((item) => item.id === id);
-    },
+    (id: number): EventItem | undefined => events.find((item) => item.id === id),
     [events]
   );
 
-  // Obter detalhes de evento na API HTTP
   const fetchEventDetails = useCallback(
     async (id: number): Promise<EventItem | null> => {
       try {
         const item = await fetchEventById(id);
         if (item) {
-          setEvents((prev) => {
-            const index = prev.findIndex((e) => e.id === id);
+          setEvents((previous) => {
+            const index = previous.findIndex((event) => event.id === id);
             if (index >= 0) {
-              const updated = [...prev];
+              const updated = [...previous];
               updated[index] = item;
               return updated;
             }
-            return [...prev, item];
+            return [...previous, item];
           });
           return item;
         }
-      } catch (err: any) {
-        // Fallback para estado local
+      } catch {
+        // Usa os dados já carregados quando a API não responde.
       }
       return events.find((item) => item.id === id) || null;
     },
     [events]
   );
 
-  // Inicialização dos dados persistidos
   useEffect(() => {
     Promise.all([
       readUser(),
@@ -153,91 +145,210 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setFavorites(savedFavorites);
         setConfirmedEvents(savedConfirmed);
         setNotifications(savedNotifications);
-        if (savedTheme) {
-          setManualTheme(savedTheme);
-        }
+        if (savedTheme) setManualTheme(savedTheme);
+      })
+      .catch(() => {
+        setUser(null);
       })
       .finally(() => setReady(true));
 
     void refreshEvents();
   }, [refreshEvents]);
 
-  // Atualizar dados cadastrais do usuário
-  const updateUser = async (name: string, email: string) => {
-    if (!name.trim() || !email.trim()) {
-      throw new Error('Nome e e-mail não podem ficar vazios.');
-    }
-    const updated = { name: name.trim(), email: email.trim() };
-    setUser(updated);
-    await writeUser(updated);
-  };
+  const applyAuthSession = useCallback(async (session: AuthSessionResponse) => {
+    const nextUser: StoredUser = {
+      id: session.usuario.id,
+      name: session.usuario.nome,
+      email: session.usuario.email,
+      tipo: session.usuario.tipo,
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+    };
 
-  // Login de usuário
-  const signIn = async (email: string, password: string) => {
-    if (!email.trim() || !password.trim()) {
-      throw new Error('Informe e-mail e senha.');
-    }
-    const current = await readUser();
-    const name =
-      current?.email.toLowerCase() === email.trim().toLowerCase()
-        ? current.name
-        : email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (l) => l.toUpperCase());
-    const nextUser = { name: name || 'Visitante', email: email.trim() };
-    setUser(nextUser);
     await writeUser(nextUser);
-  };
-
-  // Cadastro de usuário
-  const register = async (name: string, email: string, password: string) => {
-    if (!name.trim() || !email.trim() || !password.trim()) {
-      throw new Error('Preencha todos os campos.');
-    }
-    const nextUser = { name: name.trim(), email: email.trim() };
     setUser(nextUser);
-    await writeUser(nextUser);
-  };
+  }, []);
 
-  // Logout de usuário
-  const signOut = async () => {
+  const clearSession = useCallback(async () => {
     setUser(null);
     await writeUser(null);
-  };
+  }, []);
 
-  // Favoritar ou desfavoritar evento
-  const toggleFavorite = (id: number) => {
+  const runWithAuthentication = useCallback(
+    async <T,>(operation: (accessToken: string) => Promise<T>): Promise<T> => {
+      const currentUser = user ?? (await readUser());
+      if (!currentUser) {
+        throw new Error('Sua sessão não está ativa. Entre novamente para continuar.');
+      }
+
+      try {
+        return await operation(currentUser.accessToken);
+      } catch (error) {
+        if (!(error instanceof ApiRequestError) || error.status !== 401) {
+          throw error;
+        }
+      }
+
+      let refreshedSession: AuthSessionResponse;
+      try {
+        refreshedSession = await refreshAuthSession(currentUser.refreshToken);
+      } catch (error) {
+        if (error instanceof ApiRequestError && [400, 401].includes(error.status)) {
+          await clearSession();
+          throw new Error('Sua sessão expirou. Entre novamente para continuar.');
+        }
+        throw error;
+      }
+
+      const refreshedUser: StoredUser = {
+        ...currentUser,
+        name: refreshedSession.usuario.nome,
+        email: refreshedSession.usuario.email,
+        tipo: refreshedSession.usuario.tipo,
+        accessToken: refreshedSession.accessToken,
+        refreshToken: refreshedSession.refreshToken,
+      };
+
+      await writeUser(refreshedUser);
+      setUser(refreshedUser);
+
+      try {
+        return await operation(refreshedUser.accessToken);
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 401) {
+          await clearSession();
+          throw new Error('Sua sessão expirou. Entre novamente para continuar.');
+        }
+        throw error;
+      }
+    },
+    [user, clearSession]
+  );
+
+  const updateUser = useCallback(
+    async (name: string, email: string) => {
+      const normalizedName = name.trim();
+      const normalizedEmail = email.trim().toLowerCase();
+
+      if (!normalizedName || !normalizedEmail) {
+        throw new Error('Nome e e-mail não podem ficar vazios.');
+      }
+      if (!EMAIL_PATTERN.test(normalizedEmail)) {
+        throw new Error('Informe um endereço de e-mail válido.');
+      }
+
+      const updatedProfile = await runWithAuthentication((accessToken) => {
+        const currentUserId = user?.id;
+        if (!currentUserId) {
+          return readUser().then((storedUser) => {
+            if (!storedUser) throw new Error('Sua sessão não está ativa. Entre novamente.');
+            return requestProfileUpdate(storedUser.id, accessToken, {
+              nome: normalizedName,
+              email: normalizedEmail,
+            });
+          });
+        }
+        return requestProfileUpdate(currentUserId, accessToken, {
+          nome: normalizedName,
+          email: normalizedEmail,
+        });
+      });
+
+      const latestUser = await readUser();
+      if (!latestUser) throw new Error('Sua sessão não está ativa. Entre novamente.');
+
+      const nextUser: StoredUser = {
+        ...latestUser,
+        name: updatedProfile.nome,
+        email: updatedProfile.email,
+      };
+
+      await writeUser(nextUser);
+      setUser(nextUser);
+    },
+    [runWithAuthentication, user]
+  );
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail || !password) throw new Error('Informe e-mail e senha.');
+      if (!EMAIL_PATTERN.test(normalizedEmail)) throw new Error('Informe um endereço de e-mail válido.');
+      if (password.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
+
+      const session = await loginUser(normalizedEmail, password);
+      await applyAuthSession(session);
+    },
+    [applyAuthSession]
+  );
+
+  const register = useCallback(
+    async (name: string, email: string, password: string) => {
+      const normalizedName = name.trim();
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedName || !normalizedEmail || !password) {
+        throw new Error('Preencha todos os campos.');
+      }
+      if (!EMAIL_PATTERN.test(normalizedEmail)) throw new Error('Informe um endereço de e-mail válido.');
+      if (password.length < 8) throw new Error('A senha deve ter pelo menos 8 caracteres.');
+
+      const session = await registerUser(normalizedName, normalizedEmail, password);
+      await applyAuthSession(session);
+    },
+    [applyAuthSession]
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!currentPassword) throw new Error('Informe sua senha atual.');
+      if (newPassword.length < 8) throw new Error('A nova senha deve ter pelo menos 8 caracteres.');
+
+      await runWithAuthentication((accessToken) =>
+        requestPasswordUpdate(accessToken, {
+          senhaAtual: currentPassword,
+          novaSenha: newPassword,
+        })
+      );
+    },
+    [runWithAuthentication]
+  );
+
+  const signOut = useCallback(async () => {
+    // A API ainda não possui rota de logout; a sessão local é removida com segurança.
+    await clearSession();
+  }, [clearSession]);
+
+  const toggleFavorite = useCallback((id: number) => {
     setFavorites((current) => {
       const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
       void writeFavorites(next);
       return next;
     });
-  };
+  }, []);
 
-  // Confirmar ou cancelar presença em evento
-  const toggleConfirmedPresence = (id: number) => {
+  const toggleConfirmedPresence = useCallback((id: number) => {
     setConfirmedEvents((current) => {
       const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
       void writeConfirmedEvents(next);
       return next;
     });
-  };
+  }, []);
 
-  // Marcar notificação individual como lida
-  const markNotificationAsRead = (id: number) => {
+  const markNotificationAsRead = useCallback((id: number) => {
     setNotifications((current) => {
       const next = current.map((item) => (item.id === id ? { ...item, read: true } : item));
       void writeNotifications(next);
       return next;
     });
-  };
+  }, []);
 
-  // Marcar todas as notificações como lidas
-  const markAllNotificationsAsRead = () => {
+  const markAllNotificationsAsRead = useCallback(() => {
     setNotifications((current) => {
       const next = current.map((item) => ({ ...item, read: true }));
       void writeNotifications(next);
       return next;
     });
-  };
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -253,6 +364,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       theme,
       toggleTheme,
       updateUser,
+      changePassword,
       refreshEvents,
       getEventById,
       fetchEventDetails,
@@ -276,16 +388,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isDark,
       theme,
       toggleTheme,
+      updateUser,
+      changePassword,
       refreshEvents,
       getEventById,
       fetchEventDetails,
+      signIn,
+      register,
+      signOut,
+      toggleFavorite,
+      toggleConfirmedPresence,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
     ]
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
-// Hook de acesso ao contexto
 export function useApp() {
   const context = useContext(AppContext);
   if (!context) {

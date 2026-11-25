@@ -1,7 +1,5 @@
-// Gerenciamento de armazenamento local com AsyncStorage
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Chaves de armazenamento
 const KEYS = {
   user: '@mareln:user',
   favorites: '@mareln:favorites',
@@ -11,8 +9,12 @@ const KEYS = {
 } as const;
 
 export type StoredUser = {
+  id: number;
   name: string;
   email: string;
+  tipo: string;
+  accessToken: string;
+  refreshToken: string;
 };
 
 export type StoredNotification = {
@@ -23,26 +25,43 @@ export type StoredNotification = {
   read: boolean;
 };
 
-// Leitura do usuário logado
 export async function readUser(): Promise<StoredUser | null> {
   try {
     const raw = await AsyncStorage.getItem(KEYS.user);
-    return raw ? (JSON.parse(raw) as StoredUser) : null;
+    if (!raw) return null;
+
+    const parsed = JSON.parse(raw) as Partial<StoredUser>;
+    const isValidSession =
+      Number.isInteger(parsed.id) &&
+      typeof parsed.name === 'string' &&
+      typeof parsed.email === 'string' &&
+      typeof parsed.tipo === 'string' &&
+      typeof parsed.accessToken === 'string' &&
+      parsed.accessToken.length > 0 &&
+      typeof parsed.refreshToken === 'string' &&
+      parsed.refreshToken.length > 0;
+
+    if (!isValidSession) {
+      await AsyncStorage.removeItem(KEYS.user);
+      return null;
+    }
+
+    return parsed as StoredUser;
   } catch {
+    await AsyncStorage.removeItem(KEYS.user).catch(() => undefined);
     return null;
   }
 }
 
-// Gravação do usuário logado
 export async function writeUser(user: StoredUser | null): Promise<void> {
   if (!user) {
     await AsyncStorage.removeItem(KEYS.user);
     return;
   }
+
   await AsyncStorage.setItem(KEYS.user, JSON.stringify(user));
 }
 
-// Leitura dos eventos favoritos
 export async function readFavorites(): Promise<number[]> {
   try {
     const raw = await AsyncStorage.getItem(KEYS.favorites);
@@ -52,12 +71,10 @@ export async function readFavorites(): Promise<number[]> {
   }
 }
 
-// Gravação dos eventos favoritos
 export async function writeFavorites(ids: number[]): Promise<void> {
   await AsyncStorage.setItem(KEYS.favorites, JSON.stringify(ids));
 }
 
-// Leitura dos eventos com presença confirmada
 export async function readConfirmedEvents(): Promise<number[]> {
   try {
     const raw = await AsyncStorage.getItem(KEYS.confirmedEvents);
@@ -67,18 +84,16 @@ export async function readConfirmedEvents(): Promise<number[]> {
   }
 }
 
-// Gravação dos eventos com presença confirmada
 export async function writeConfirmedEvents(ids: number[]): Promise<void> {
   await AsyncStorage.setItem(KEYS.confirmedEvents, JSON.stringify(ids));
 }
 
-// Leitura das notificações salvas
 export async function readNotifications(): Promise<StoredNotification[]> {
   try {
     const raw = await AsyncStorage.getItem(KEYS.notifications);
     if (raw) return JSON.parse(raw) as StoredNotification[];
   } catch {
-    // Retorna lista padrão se falhar
+    // Retorna notificações padrão quando não há dados válidos salvos.
   }
 
   return [
@@ -99,12 +114,10 @@ export async function readNotifications(): Promise<StoredNotification[]> {
   ];
 }
 
-// Gravação das notificações
 export async function writeNotifications(notifications: StoredNotification[]): Promise<void> {
   await AsyncStorage.setItem(KEYS.notifications, JSON.stringify(notifications));
 }
 
-// Leitura da preferência de tema
 export async function readThemePreference(): Promise<'light' | 'dark' | null> {
   try {
     const raw = await AsyncStorage.getItem(KEYS.theme);
@@ -114,7 +127,6 @@ export async function readThemePreference(): Promise<'light' | 'dark' | null> {
   }
 }
 
-// Gravação da preferência de tema
 export async function writeThemePreference(mode: 'light' | 'dark'): Promise<void> {
   await AsyncStorage.setItem(KEYS.theme, mode);
 }

@@ -5,11 +5,38 @@ import type { Category, City, EventItem } from '@/types/event';
 
 // URL base da API
 const DEFAULT_HOST = Platform.select({
-  android: 'http://10.0.2.2:3000',
-  default: 'http://localhost:3000',
+  android: 'http://10.0.2.2:3001',
+  default: 'http://localhost:3001',
 });
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_HOST;
+
+// Modelos de autenticação retornados pela API
+export interface AuthUser {
+  id: number;
+  nome: string;
+  email: string;
+  tipo?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AuthResponse {
+  accessToken: string;
+  refreshToken: string;
+  usuario: AuthUser;
+}
+
+export interface LoginCredentials {
+  email: string;
+  senha: string;
+}
+
+export interface RegisterData {
+  nome: string;
+  email: string;
+  senha: string;
+}
 
 // Modelo retornado pela API
 export interface BackendEvento {
@@ -27,8 +54,9 @@ export interface BackendEvento {
   usuario?: {
     id: number;
     nome: string;
-    email: string;
+    email?: string;
   };
+  imagemUrl?: string | null;
   imagem?: string;
   image?: string;
   cidade?: string;
@@ -120,11 +148,12 @@ export function mapBackendEventoToEventItem(backend: BackendEvento): EventItem {
   const city = resolveCity(backend.local, backend.cidade || backend.city);
   const { date, time } = formatDateTime(backend.data);
 
-  const image =
-    backend.imagem ||
-    backend.image ||
-    CATEGORY_IMAGES[category] ||
-    images.culture;
+  const rawImage = backend.imagemUrl || backend.imagem || backend.image;
+  const image = rawImage
+    ? rawImage.startsWith('http') || rawImage.startsWith('data:')
+      ? rawImage
+      : `${API_BASE_URL}${rawImage.startsWith('/') ? '' : '/'}${rawImage}`
+    : CATEGORY_IMAGES[category] || images.culture;
 
   const defaultRecommendations = [
     'Confira a programação com a organização.',
@@ -206,6 +235,68 @@ export async function fetchEventById(id: number): Promise<EventItem | null> {
 
     const data = (await response.json()) as BackendEvento;
     return mapBackendEventoToEventItem(data);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+// Requisição HTTP: login
+export async function loginUser(credentials: LoginCredentials): Promise<AuthResponse> {
+  const url = `${API_BASE_URL}/auth/login`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(credentials),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      const message = Array.isArray(errorData?.message)
+        ? errorData.message.join(', ')
+        : errorData?.message || `Servidor retornou status ${response.status}`;
+      throw new Error(message);
+    }
+
+    return (await response.json()) as AuthResponse;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+// Requisição HTTP: cadastro de usuário
+export async function registerUser(data: RegisterData): Promise<AuthResponse> {
+  const url = `${API_BASE_URL}/auth/register`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(data),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      const message = Array.isArray(errorData?.message)
+        ? errorData.message.join(', ')
+        : errorData?.message || `Servidor retornou status ${response.status}`;
+      throw new Error(message);
+    }
+
+    return (await response.json()) as AuthResponse;
   } finally {
     clearTimeout(timeoutId);
   }
