@@ -1,6 +1,14 @@
-// Contexto global da aplicação
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useColorScheme } from 'react-native';
+
 import {
   readConfirmedEvents,
   readFavorites,
@@ -16,12 +24,30 @@ import {
   type StoredNotification,
   type StoredUser,
 } from '@/services/storage';
-import { authenticatedRequest, apiRequest, ApiError, fetchEvents, fetchEventById, type AuthResponse, type AuthUser } from '@/services/api';
-import { STATIC_FALLBACK_EVENTS, USE_STATIC_FALLBACK } from '@/data/events';
+
+import {
+  fetchEvents,
+  fetchEventById,
+} from '@/services/api';
+
+import {
+  ApiRequestError,
+  loginUser,
+  refreshAuthSession,
+  registerUser,
+  updatePassword as requestPasswordUpdate,
+  updateProfile as requestProfileUpdate,
+  type AuthSessionResponse,
+} from '../services/auth';
+
+import {
+  STATIC_FALLBACK_EVENTS,
+  USE_STATIC_FALLBACK,
+} from '@/data/events';
+
 import { darkTheme, lightTheme, type AppTheme } from '@/theme';
 import type { EventItem } from '@/types/event';
 
-// Tipagem do contexto
 type AppContextValue = {
   user: StoredUser | null;
   favorites: number[];
@@ -45,62 +71,69 @@ type AppContextValue = {
   signIn: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<void>;
 };
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-// Provedor de dados da aplicação
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const systemColorScheme = useColorScheme();
+
   const [user, setUser] = useState<StoredUser | null>(null);
-  const [session, setSession] = useState<StoredSession | null>(null);
   const [favorites, setFavorites] = useState<number[]>([1, 3, 6]);
   const [confirmedEvents, setConfirmedEvents] = useState<number[]>([1]);
   const [notifications, setNotifications] = useState<StoredNotification[]>([]);
   const [ready, setReady] = useState(false);
-
-  // Controle de tema: manual ou herdado do navegador/sistema
   const [manualTheme, setManualTheme] = useState<'light' | 'dark' | null>(null);
 
-  // Lista de eventos e estados de requisição
   const [events, setEvents] = useState<EventItem[]>(() =>
     USE_STATIC_FALLBACK ? STATIC_FALLBACK_EVENTS : []
   );
+
   const [loadingEvents, setLoadingEvents] = useState(false);
   const [eventsError, setEventsError] = useState<string | null>(null);
 
-  // Define se está escuro com base na preferência manual ou no navegador
   const isDark = useMemo(() => {
-    if (manualTheme !== null) {
-      return manualTheme === 'dark';
-    }
+    if (manualTheme !== null) return manualTheme === 'dark';
     return systemColorScheme === 'dark';
   }, [manualTheme, systemColorScheme]);
 
-  // Objeto de tema ativo
-  const theme = useMemo(() => (isDark ? darkTheme : lightTheme), [isDark]);
+  const theme = useMemo(
+    () => (isDark ? darkTheme : lightTheme),
+    [isDark]
+  );
 
-  // Alternar tema claro e escuro
   const toggleTheme = useCallback(() => {
     const nextMode = isDark ? 'light' : 'dark';
+
     setManualTheme(nextMode);
     void writeThemePreference(nextMode);
   }, [isDark]);
 
-  // Busca de eventos na API HTTP
   const refreshEvents = useCallback(async () => {
     setLoadingEvents(true);
+
     try {
       const data = await fetchEvents();
+
       if (Array.isArray(data) && data.length > 0) {
         setEvents(data);
         setEventsError(null);
       } else if (!USE_STATIC_FALLBACK) {
         setEvents([]);
       }
-    } catch (err: any) {
-      setEventsError(err?.message || 'Falha ao conectar com o servidor da API.');
+    } catch (error) {
+      setEventsError(
+        error instanceof Error
+          ? error.message
+          : 'Falha ao conectar com o servidor da API.'
+      );
+
       if (!USE_STATIC_FALLBACK) {
         setEvents([]);
       }
@@ -109,47 +142,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Obter evento por ID no estado local
   const getEventById = useCallback(
-    (id: number): EventItem | undefined => {
-      return events.find((item) => item.id === id);
-    },
+    (id: number): EventItem | undefined =>
+      events.find((item) => item.id === id),
     [events]
   );
 
-  // Obter detalhes de evento na API HTTP
   const fetchEventDetails = useCallback(
     async (id: number): Promise<EventItem | null> => {
       try {
         const item = await fetchEventById(id);
+
         if (item) {
-          setEvents((prev) => {
-            const index = prev.findIndex((e) => e.id === id);
+          setEvents((previous) => {
+            const index = previous.findIndex(
+              (event) => event.id === id
+            );
+
             if (index >= 0) {
-              const updated = [...prev];
+              const updated = [...previous];
               updated[index] = item;
               return updated;
             }
-            return [...prev, item];
+
+            return [...previous, item];
           });
+
           return item;
         }
-      } catch (err: any) {
-        // Fallback para estado local
+      } catch {
+        // Utiliza os dados já carregados quando a API não responde.
       }
-      return events.find((item) => item.id === id) || null;
+
+      return events.find((item) => item.id === id) ?? null;
     },
     [events]
   );
 
-  const saveAuthResponse = useCallback(async (response: AuthResponse) => {
-    const next: StoredSession = { accessToken: response.accessToken, refreshToken: response.refreshToken, user: { id: response.usuario.id, name: response.usuario.nome, email: response.usuario.email } };
-    await writeSession(next);
-    setSession(next);
-    setUser(next.user);
-  }, []);
-
-  // Inicialização dos dados persistidos
   useEffect(() => {
     Promise.all([
       readSession(),
@@ -158,113 +187,336 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       readNotifications(),
       readThemePreference(),
     ])
-      .then(async ([savedSession, savedFavorites, savedConfirmed, savedNotifications, savedTheme]) => {
-        setSession(savedSession);
-        setUser(savedSession?.user ?? null);
-        setFavorites(savedFavorites);
-        setConfirmedEvents(savedConfirmed);
-        setNotifications(savedNotifications);
-        if (savedTheme) {
-          setManualTheme(savedTheme);
-        }
-        if (savedSession) {
-          let active = savedSession;
-          try {
-            const usuario = await authenticatedRequest<AuthUser>('auth/me', active.accessToken, active.refreshToken, {}, async (response) => {
-              await saveAuthResponse(response);
-              active = { accessToken: response.accessToken, refreshToken: response.refreshToken, user: { id: response.usuario.id, name: response.usuario.nome, email: response.usuario.email } };
-            });
-            const next = { ...active, user: { id: usuario.id, name: usuario.nome, email: usuario.email } };
-            await writeSession(next); setSession(next); setUser(next.user);
-          } catch (error) {
-            if (error instanceof ApiError && error.status === 401) await writeSession(null).then(() => { setSession(null); setUser(null); });
+      .then(
+        ([
+          savedSession,
+          savedFavorites,
+          savedConfirmed,
+          savedNotifications,
+          savedTheme,
+        ]) => {
+          setUser(savedSession?.user ?? null);
+          setFavorites(savedFavorites);
+          setConfirmedEvents(savedConfirmed);
+          setNotifications(savedNotifications);
+
+          if (savedTheme) {
+            setManualTheme(savedTheme);
           }
         }
+      )
+      .catch(() => {
+        setUser(null);
       })
-      .finally(() => setReady(true));
+      .finally(() => {
+        setReady(true);
+      });
 
     void refreshEvents();
-  }, [refreshEvents, saveAuthResponse]);
+  }, [refreshEvents]);
 
-  // Atualizar dados cadastrais do usuário
-  const updateUser = useCallback(async (name: string, email: string) => {
-    if (!session) throw new Error('Entre novamente para atualizar o perfil.');
-    const nome = name.trim(); const normalizedEmail = email.trim().toLowerCase();
-    if (!nome) throw new Error('Informe seu nome.');
-    if (!/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(normalizedEmail)) throw new Error('Digite um e-mail válido.');
-    let active = session;
-    const usuario = await authenticatedRequest<AuthUser>(`usuarios/${session.user.id}`, active.accessToken, active.refreshToken, { method: 'PATCH', body: JSON.stringify({ nome, email: normalizedEmail }) }, async (response) => {
-      await saveAuthResponse(response);
-      active = { accessToken: response.accessToken, refreshToken: response.refreshToken, user: { id: response.usuario.id, name: response.usuario.nome, email: response.usuario.email } };
-    });
-    const next = { ...active, user: { id: usuario.id, name: usuario.nome, email: usuario.email } };
-    await writeSession(next); setSession(next); setUser(next.user);
-  }, [saveAuthResponse, session]);
+  const applyAuthSession = useCallback(
+    async (authSession: AuthSessionResponse) => {
+      const nextUser: StoredUser = {
+        id: authSession.usuario.id,
+        name: authSession.usuario.nome,
+        email: authSession.usuario.email,
+        tipo: authSession.usuario.tipo,
+        accessToken: authSession.accessToken,
+        refreshToken: authSession.refreshToken,
+      };
 
-  // Login de usuário
-  const signIn = useCallback(async (email: string, password: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail || !password) throw new Error('Informe e-mail e senha.');
-    if (!/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(normalizedEmail)) throw new Error('Digite um e-mail válido.');
-    if (password.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.');
-    await saveAuthResponse(await apiRequest<AuthResponse>('auth/login', { method: 'POST', body: JSON.stringify({ email: normalizedEmail, senha: password }) }));
-  }, [saveAuthResponse]);
+      const nextSession: StoredSession = {
+        accessToken: authSession.accessToken,
+        refreshToken: authSession.refreshToken,
+        user: nextUser,
+      };
 
-  // Cadastro de usuário
-  const register = useCallback(async (name: string, email: string, password: string) => {
-    const nome = name.trim(); const normalizedEmail = email.trim().toLowerCase();
-    if (!nome || !normalizedEmail || !password) throw new Error('Preencha todos os campos.');
-    if (!/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(normalizedEmail)) throw new Error('Digite um e-mail válido.');
-    if (password.length < 8) throw new Error('A senha precisa ter pelo menos 8 caracteres.');
-    await saveAuthResponse(await apiRequest<AuthResponse>('auth/register', { method: 'POST', body: JSON.stringify({ nome, email: normalizedEmail, senha: password }) }));
-  }, [saveAuthResponse]);
+      await writeSession(nextSession);
+      setUser(nextUser);
+    },
+    []
+  );
 
-  // Logout de usuário
-  const signOut = useCallback(async () => { await writeSession(null); setSession(null); setUser(null); }, []);
-  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
-    if (!session) throw new Error('Entre novamente para alterar a senha.');
-    if (currentPassword.length < 8 || newPassword.length < 8) throw new Error('As senhas precisam ter pelo menos 8 caracteres.');
-    await authenticatedRequest('usuarios/me/senha', session.accessToken, session.refreshToken, { method: 'PATCH', body: JSON.stringify({ senhaAtual: currentPassword, novaSenha: newPassword }) }, saveAuthResponse);
-    await signOut();
-  }, [saveAuthResponse, session, signOut]);
+  const clearSession = useCallback(async () => {
+    await writeSession(null);
+    setUser(null);
+  }, []);
 
-  // Favoritar ou desfavoritar evento
-  const toggleFavorite = (id: number) => {
+  const runWithAuthentication = useCallback(
+    async <T,>(
+      operation: (accessToken: string) => Promise<T>
+    ): Promise<T> => {
+      const currentUser = user ?? (await readSession())?.user;
+
+      if (!currentUser) {
+        throw new Error(
+          'Sua sessão não está ativa. Entre novamente para continuar.'
+        );
+      }
+
+      try {
+        return await operation(currentUser.accessToken);
+      } catch (error) {
+        if (
+          !(error instanceof ApiRequestError) ||
+          error.status !== 401
+        ) {
+          throw error;
+        }
+      }
+
+      let refreshedSession: AuthSessionResponse;
+
+      try {
+        refreshedSession = await refreshAuthSession(
+          currentUser.refreshToken
+        );
+      } catch (error) {
+        if (
+          error instanceof ApiRequestError &&
+          [400, 401].includes(error.status)
+        ) {
+          await clearSession();
+
+          throw new Error(
+            'Sua sessão expirou. Entre novamente para continuar.'
+          );
+        }
+
+        throw error;
+      }
+
+      const refreshedUser: StoredUser = {
+        ...currentUser,
+        name: refreshedSession.usuario.nome,
+        email: refreshedSession.usuario.email,
+        tipo: refreshedSession.usuario.tipo,
+        accessToken: refreshedSession.accessToken,
+        refreshToken: refreshedSession.refreshToken,
+      };
+
+      const nextSession: StoredSession = {
+        accessToken: refreshedSession.accessToken,
+        refreshToken: refreshedSession.refreshToken,
+        user: refreshedUser,
+      };
+
+      await writeSession(nextSession);
+      setUser(refreshedUser);
+
+      try {
+        return await operation(refreshedUser.accessToken);
+      } catch (error) {
+        if (
+          error instanceof ApiRequestError &&
+          error.status === 401
+        ) {
+          await clearSession();
+
+          throw new Error(
+            'Sua sessão expirou. Entre novamente para continuar.'
+          );
+        }
+
+        throw error;
+      }
+    },
+    [user, clearSession]
+  );
+
+  const updateUser = useCallback(
+    async (name: string, email: string) => {
+      const normalizedName = name.trim();
+      const normalizedEmail = email.trim().toLowerCase();
+
+      if (!normalizedName || !normalizedEmail) {
+        throw new Error('Nome e e-mail não podem ficar vazios.');
+      }
+
+      if (!EMAIL_PATTERN.test(normalizedEmail)) {
+        throw new Error('Informe um endereço de e-mail válido.');
+      }
+
+      const updatedProfile = await runWithAuthentication(
+        async (accessToken) => {
+          const currentUser = user ?? (await readSession())?.user;
+
+          if (!currentUser) {
+            throw new Error(
+              'Sua sessão não está ativa. Entre novamente.'
+            );
+          }
+
+          return requestProfileUpdate(
+            currentUser.id,
+            accessToken,
+            {
+              nome: normalizedName,
+              email: normalizedEmail,
+            }
+          );
+        }
+      );
+
+      const currentSession = await readSession();
+
+      if (!currentSession) {
+        throw new Error(
+          'Sua sessão não está ativa. Entre novamente.'
+        );
+      }
+
+      const nextUser: StoredUser = {
+        ...currentSession.user,
+        name: updatedProfile.nome,
+        email: updatedProfile.email,
+      };
+
+      await writeSession({
+        ...currentSession,
+        user: nextUser,
+      });
+
+      setUser(nextUser);
+    },
+    [runWithAuthentication, user]
+  );
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      const normalizedEmail = email.trim().toLowerCase();
+
+      if (!normalizedEmail || !password) {
+        throw new Error('Informe e-mail e senha.');
+      }
+
+      if (!EMAIL_PATTERN.test(normalizedEmail)) {
+        throw new Error('Informe um endereço de e-mail válido.');
+      }
+
+      if (password.length < 8) {
+        throw new Error(
+          'A senha deve ter pelo menos 8 caracteres.'
+        );
+      }
+
+      const authSession = await loginUser(
+        normalizedEmail,
+        password
+      );
+
+      await applyAuthSession(authSession);
+    },
+    [applyAuthSession]
+  );
+
+  const register = useCallback(
+    async (name: string, email: string, password: string) => {
+      const normalizedName = name.trim();
+      const normalizedEmail = email.trim().toLowerCase();
+
+      if (!normalizedName || !normalizedEmail || !password) {
+        throw new Error('Preencha todos os campos.');
+      }
+
+      if (!EMAIL_PATTERN.test(normalizedEmail)) {
+        throw new Error('Informe um endereço de e-mail válido.');
+      }
+
+      if (password.length < 8) {
+        throw new Error(
+          'A senha deve ter pelo menos 8 caracteres.'
+        );
+      }
+
+      const authSession = await registerUser(
+        normalizedName,
+        normalizedEmail,
+        password
+      );
+
+      await applyAuthSession(authSession);
+    },
+    [applyAuthSession]
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      if (!currentPassword) {
+        throw new Error('Informe sua senha atual.');
+      }
+
+      if (newPassword.length < 8) {
+        throw new Error(
+          'A nova senha deve ter pelo menos 8 caracteres.'
+        );
+      }
+
+      await runWithAuthentication((accessToken) =>
+        requestPasswordUpdate(accessToken, {
+          senhaAtual: currentPassword,
+          novaSenha: newPassword,
+        })
+      );
+    },
+    [runWithAuthentication]
+  );
+
+  const signOut = useCallback(async () => {
+    await clearSession();
+  }, [clearSession]);
+
+  const toggleFavorite = useCallback((id: number) => {
     setFavorites((current) => {
-      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+      const next = current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id];
+
       void writeFavorites(next);
+
       return next;
     });
-  };
+  }, []);
 
-  // Confirmar ou cancelar presença em evento
-  const toggleConfirmedPresence = (id: number) => {
+  const toggleConfirmedPresence = useCallback((id: number) => {
     setConfirmedEvents((current) => {
-      const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+      const next = current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id];
+
       void writeConfirmedEvents(next);
+
       return next;
     });
-  };
+  }, []);
 
-  // Marcar notificação individual como lida
-  const markNotificationAsRead = (id: number) => {
+  const markNotificationAsRead = useCallback((id: number) => {
     setNotifications((current) => {
-      const next = current.map((item) => (item.id === id ? { ...item, read: true } : item));
+      const next = current.map((item) =>
+        item.id === id ? { ...item, read: true } : item
+      );
+
       void writeNotifications(next);
+
       return next;
     });
-  };
+  }, []);
 
-  // Marcar todas as notificações como lidas
-  const markAllNotificationsAsRead = () => {
+  const markAllNotificationsAsRead = useCallback(() => {
     setNotifications((current) => {
-      const next = current.map((item) => ({ ...item, read: true }));
+      const next = current.map((item) => ({
+        ...item,
+        read: true,
+      }));
+
       void writeNotifications(next);
+
       return next;
     });
-  };
+  }, []);
 
-  const value = useMemo(
+  const value = useMemo<AppContextValue>(
     () => ({
       user,
       favorites,
@@ -278,6 +530,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       theme,
       toggleTheme,
       updateUser,
+      toggleFavorite,
+      toggleConfirmedPresence,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
       refreshEvents,
       getEventById,
       fetchEventDetails,
@@ -285,10 +541,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       register,
       signOut,
       changePassword,
-      toggleFavorite,
-      toggleConfirmedPresence,
-      markNotificationAsRead,
-      markAllNotificationsAsRead,
     }),
     [
       user,
@@ -302,10 +554,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       isDark,
       theme,
       toggleTheme,
+      updateUser,
+      toggleFavorite,
+      toggleConfirmedPresence,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
       refreshEvents,
       getEventById,
       fetchEventDetails,
-      updateUser,
       signIn,
       register,
       signOut,
@@ -313,14 +569,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+    </AppContext.Provider>
+  );
 }
 
-// Hook de acesso ao contexto
 export function useApp() {
   const context = useContext(AppContext);
+
   if (!context) {
-    throw new Error('useApp precisa ser usado dentro de AppProvider.');
+    throw new Error(
+      'useApp precisa ser usado dentro de AppProvider.'
+    );
   }
+
   return context;
 }

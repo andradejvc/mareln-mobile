@@ -1,5 +1,5 @@
 // Tela de configurações da conta do usuário
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -26,6 +26,11 @@ export default function AccountSettingsPage() {
   const [logoutVisible, setLogoutVisible] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
+  useEffect(() => {
+    setName(user?.name || '');
+    setEmail(user?.email || '');
+  }, [user?.name, user?.email]);
+
   // Salvar alterações de nome e e-mail
   const handleSaveProfile = async () => {
     if (saving) return;
@@ -49,6 +54,7 @@ export default function AccountSettingsPage() {
     try {
       setLoggingOut(true);
       await signOut();
+      router.replace('/' as any);
     } catch (error) {
       setLoggingOut(false);
       setLogoutVisible(false);
@@ -89,6 +95,7 @@ export default function AccountSettingsPage() {
             onChangeText={setName}
             placeholder="Seu nome completo"
             autoCapitalize="words"
+            maxLength={60}
           />
           <InputField
             label="E-mail"
@@ -97,6 +104,7 @@ export default function AccountSettingsPage() {
             placeholder="seu@email.com"
             keyboardType="email-address"
             autoCapitalize="none"
+            autoCorrect={false}
           />
           <PrimaryButton
             title="Salvar alterações"

@@ -5,18 +5,46 @@ import type { Category, City, EventItem } from '@/types/event';
 
 // URL base da API
 const DEFAULT_HOST = Platform.select({
-  android: 'http://10.0.2.2:3000',
-  default: 'http://localhost:3000',
+  android: 'http://10.0.2.2:3001',
+  default: 'http://localhost:3001',
 });
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_HOST;
 
-export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
+// Modelos de autenticação retornados pela API
+export interface AuthUser {
+  id: number;
+  nome: string;
+  email: string;
+  tipo?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
-export type AuthUser = { id: number; nome: string; email: string };
-export type AuthResponse = { accessToken: string; refreshToken: string; usuario: AuthUser };
+export interface AuthResponse {
+  accessToken: string;
+  refreshToken: string;
+  usuario: AuthUser;
+}
+
+export interface LoginCredentials {
+  email: string;
+  senha: string;
+}
+
+export interface RegisterData {
+  nome: string;
+  email: string;
+  senha: string;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 let refreshInFlight: Promise<AuthResponse> | null = null;
 
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -24,7 +52,15 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 7000);
   try {
-    response = await fetch(`${API_BASE_URL.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`, { ...options, signal: controller.signal, headers: { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers } });
+    response = await fetch(`${API_BASE_URL.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`, {
+      ...options,
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...options.headers,
+      },
+    });
   } catch {
     throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.');
   } finally {
@@ -32,23 +68,49 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   }
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const message = data && typeof data === 'object' && 'message' in data ? (data as { message?: unknown }).message : null;
-    throw new ApiError(Array.isArray(message) ? message.join(', ') : typeof message === 'string' ? message : `Erro na comunicação com a API (${response.status}).`, response.status);
+    const message =
+      data && typeof data === 'object' && 'message' in data ? (data as { message?: unknown }).message : null;
+    throw new ApiError(
+      Array.isArray(message)
+        ? message.join(', ')
+        : typeof message === 'string'
+          ? message
+          : `Erro na comunicação com a API (${response.status}).`,
+      response.status
+    );
   }
   return data as T;
 }
 
-export async function authenticatedRequest<T>(path: string, accessToken: string, refreshToken: string, options: RequestInit = {}, onRefresh: (tokens: AuthResponse) => Promise<void>): Promise<T> {
-  const execute = (token: string) => apiRequest<T>(path, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
-  try { return await execute(accessToken); } catch (error) {
+export async function authenticatedRequest<T>(
+  path: string,
+  accessToken: string,
+  refreshToken: string,
+  options: RequestInit = {},
+  onRefresh: (tokens: AuthResponse) => Promise<void>
+): Promise<T> {
+  const execute = (token: string) =>
+    apiRequest<T>(path, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
+  try {
+    return await execute(accessToken);
+  } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 401) throw error;
-    if (!refreshInFlight) refreshInFlight = apiRequest<AuthResponse>('auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }).finally(() => { refreshInFlight = null; });
+    if (!refreshInFlight) {
+      refreshInFlight = apiRequest<AuthResponse>('auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ refreshToken }),
+      }).finally(() => {
+        refreshInFlight = null;
+      });
+    }
     try {
       const renewed = await refreshInFlight;
       await onRefresh(renewed);
       return await execute(renewed.accessToken);
     } catch (refreshError) {
-      if (refreshError instanceof ApiError && refreshError.status === 401) throw new ApiError('Sua sessão expirou. Entre novamente.', 401);
+      if (refreshError instanceof ApiError && refreshError.status === 401) {
+        throw new ApiError('Sua sessão expirou. Entre novamente.', 401);
+      }
       throw refreshError;
     }
   }
@@ -70,8 +132,9 @@ export interface BackendEvento {
   usuario?: {
     id: number;
     nome: string;
-    email: string;
+    email?: string;
   };
+  imagemUrl?: string | null;
   imagem?: string;
   image?: string;
   cidade?: string;
@@ -163,11 +226,12 @@ export function mapBackendEventoToEventItem(backend: BackendEvento): EventItem {
   const city = resolveCity(backend.local, backend.cidade || backend.city);
   const { date, time } = formatDateTime(backend.data);
 
-  const image =
-    backend.imagem ||
-    backend.image ||
-    CATEGORY_IMAGES[category] ||
-    images.culture;
+  const rawImage = backend.imagemUrl || backend.imagem || backend.image;
+  const image = rawImage
+    ? rawImage.startsWith('http') || rawImage.startsWith('data:')
+      ? rawImage
+      : `${API_BASE_URL}${rawImage.startsWith('/') ? '' : '/'}${rawImage}`
+    : CATEGORY_IMAGES[category] || images.culture;
 
   const defaultRecommendations = [
     'Confira a programação com a organização.',
@@ -249,6 +313,68 @@ export async function fetchEventById(id: number): Promise<EventItem | null> {
 
     const data = (await response.json()) as BackendEvento;
     return mapBackendEventoToEventItem(data);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+// Requisição HTTP: login
+export async function loginUser(credentials: LoginCredentials): Promise<AuthResponse> {
+  const url = `${API_BASE_URL}/auth/login`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(credentials),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      const message = Array.isArray(errorData?.message)
+        ? errorData.message.join(', ')
+        : errorData?.message || `Servidor retornou status ${response.status}`;
+      throw new Error(message);
+    }
+
+    return (await response.json()) as AuthResponse;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+// Requisição HTTP: cadastro de usuário
+export async function registerUser(data: RegisterData): Promise<AuthResponse> {
+  const url = `${API_BASE_URL}/auth/register`;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(data),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      const message = Array.isArray(errorData?.message)
+        ? errorData.message.join(', ')
+        : errorData?.message || `Servidor retornou status ${response.status}`;
+      throw new Error(message);
+    }
+
+    return (await response.json()) as AuthResponse;
   } finally {
     clearTimeout(timeoutId);
   }

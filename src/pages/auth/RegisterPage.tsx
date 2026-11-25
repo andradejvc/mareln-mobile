@@ -1,4 +1,3 @@
-// Tela de cadastro de novo usuário
 import React, { useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
@@ -11,15 +10,12 @@ import { typography } from '@/theme';
 export default function RegisterPage() {
   const router = useRouter();
   const { register, theme } = useApp();
-
-  // Estados do cadastro
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Submissão do cadastro
   const submit = async () => {
     if (loading) return;
     if (password !== confirm) { Alert.alert('Confira os dados', 'As senhas não coincidem.'); return; }
@@ -35,16 +31,14 @@ export default function RegisterPage() {
   };
 
   return (
-    <AuthShell
-      title="Crie sua conta"
-      subtitle="Faça parte da comunidade Maré LN."
-    >
+    <AuthShell title="Crie sua conta" subtitle="Faça parte da comunidade Maré LN.">
       <InputField
         label="Nome completo"
         value={name}
         onChangeText={setName}
         placeholder="Como podemos te chamar?"
         autoCapitalize="words"
+        maxLength={60}
       />
 
       <InputField
@@ -54,14 +48,17 @@ export default function RegisterPage() {
         placeholder="seu@email.com"
         keyboardType="email-address"
         autoCapitalize="none"
+        autoCorrect={false}
       />
 
       <InputField
         label="Senha"
         value={password}
         onChangeText={setPassword}
-        placeholder="Crie uma senha"
+        placeholder="Crie uma senha (mínimo 8 caracteres)"
         secureTextEntry
+        returnKeyType="done"
+        onSubmitEditing={submit}
       />
 
       <InputField label="Confirmar senha" value={confirm} onChangeText={setConfirm} placeholder="Repita a senha" secureTextEntry />
@@ -75,14 +72,10 @@ export default function RegisterPage() {
 
       <View style={styles.bottom}>
         <Text style={[styles.text, { color: theme.textMuted }]}>Já tem uma conta?</Text>
-        <Link
-          href="/login"
-          style={[styles.link, { color: theme.primary }]}
-        >
+        <Link href="/login" style={[styles.link, { color: theme.primary }]}>
           Entrar
         </Link>
       </View>
-
     </AuthShell>
   );
 }

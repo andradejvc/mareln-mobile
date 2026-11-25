@@ -1,4 +1,3 @@
-// Tela de alteração de senha
 import React, { useState } from 'react';
 import { Alert, StyleSheet } from 'react-native';
 import { Link, useRouter } from 'expo-router';
@@ -9,58 +8,71 @@ import { useApp } from '@/contexts/AppContext';
 import { typography } from '@/theme';
 
 export default function ChangePasswordPage() {
+  const router = useRouter();
+  const { changePassword, signOut, theme } = useApp();
+  const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const router = useRouter();
-  const { changePassword, theme } = useApp();
+  const [saving, setSaving] = useState(false);
 
-  // Salvar nova senha
   const handleSave = async () => {
-    if (loading) return;
-    if (!currentPassword || !password || password !== confirm) {
-      Alert.alert('Aviso', 'As senhas precisam ser preenchidas e iguais.');
+    if (!currentPassword || !password || !confirm) {
+      Alert.alert('Confira os dados', 'Preencha todos os campos.');
       return;
     }
+    if (password.length < 8) {
+      Alert.alert('Confira a senha', 'A nova senha deve ter pelo menos 8 caracteres.');
+      return;
+    }
+    if (password !== confirm) {
+      Alert.alert('Confira a senha', 'A confirmação precisa ser igual à nova senha.');
+      return;
+    }
+
     try {
-      setLoading(true);
+      setSaving(true);
       await changePassword(currentPassword, password);
-      Alert.alert('Senha alterada', 'Entre novamente com sua nova senha.', [{ text: 'Entrar', onPress: () => router.replace('/login' as any) }]);
+      await signOut();
+      Alert.alert('Senha alterada', 'Entre novamente usando sua nova senha.', [
+        { text: 'Ir para login', onPress: () => router.replace('/login' as any) },
+      ]);
     } catch (error) {
       Alert.alert('Não foi possível alterar a senha', error instanceof Error ? error.message : 'Tente novamente.');
-    } finally { setLoading(false); }
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <AuthShell
-      title="Alterar senha"
-      subtitle="Escolha uma nova senha para sua conta."
-    >
-      <InputField label="Senha atual" value={currentPassword} onChangeText={setCurrentPassword} secureTextEntry placeholder="Senha atual" />
+    <AuthShell title="Alterar senha" subtitle="Confirme sua senha atual e escolha uma nova.">
+      <InputField
+        label="Senha atual"
+        value={currentPassword}
+        onChangeText={setCurrentPassword}
+        secureTextEntry
+        placeholder="Digite sua senha atual"
+      />
+
       <InputField
         label="Nova senha"
         value={password}
         onChangeText={setPassword}
         secureTextEntry
-        placeholder="Nova senha"
+        placeholder="Mínimo de 8 caracteres"
       />
 
       <InputField
-        label="Confirmar senha"
+        label="Confirmar nova senha"
         value={confirm}
         onChangeText={setConfirm}
         secureTextEntry
         placeholder="Repita a nova senha"
       />
 
-      <PrimaryButton title="Salvar nova senha" onPress={handleSave} loading={loading} />
+      <PrimaryButton title="Salvar nova senha" onPress={handleSave} loading={saving} />
 
-      <Link
-        href="/login"
-        style={[styles.backLink, { color: theme.primary }]}
-      >
-        Voltar para login
+      <Link href="/configurar-conta" style={[styles.backLink, { color: theme.primary }]}>
+        Voltar para configurações
       </Link>
     </AuthShell>
   );

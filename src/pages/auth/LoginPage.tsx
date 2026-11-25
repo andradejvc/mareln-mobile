@@ -1,4 +1,3 @@
-// Tela de autenticação e login
 import React, { useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
@@ -11,14 +10,11 @@ import { spacing, typography } from '@/theme';
 export default function LoginPage() {
   const router = useRouter();
   const { signIn, theme } = useApp();
-
-  // Estados do formulário
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Submissão do login
   const submit = async () => {
     if (loading) return;
     setErrorMessage('');
@@ -45,6 +41,7 @@ export default function LoginPage() {
         keyboardType="email-address"
         placeholder="seu@email.com"
         autoCapitalize="none"
+        autoCorrect={false}
       />
 
       <InputField
@@ -53,12 +50,11 @@ export default function LoginPage() {
         onChangeText={setPassword}
         placeholder="Digite sua senha"
         secureTextEntry
+        returnKeyType="done"
+        onSubmitEditing={submit}
       />
 
-      <Link
-        href="/recuperar-senha"
-        style={[styles.forgot, { color: theme.secondary }]}
-      >
+      <Link href="/recuperar-senha" style={[styles.forgot, { color: theme.secondary }]}>
         Esqueceu sua senha?
       </Link>
 
@@ -68,10 +64,7 @@ export default function LoginPage() {
 
       <View style={styles.bottom}>
         <Text style={[styles.text, { color: theme.textMuted }]}>Ainda não tem conta?</Text>
-        <Link
-          href="/registro"
-          style={[styles.link, { color: theme.primary }]}
-        >
+        <Link href="/registro" style={[styles.link, { color: theme.primary }]}>
           Criar conta
         </Link>
       </View>
