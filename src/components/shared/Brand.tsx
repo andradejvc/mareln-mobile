@@ -15,11 +15,6 @@ export function Brand({ light = false, compact = false }: BrandProps) {
 
   return (
     <View style={styles.row}>
-      <Image
-        source={{ uri: images.logo }}
-        style={[styles.logo, compact && styles.logoCompact]}
-        resizeMode="contain"
-      />
       <Text
         style={[
           styles.name,
@@ -27,7 +22,7 @@ export function Brand({ light = false, compact = false }: BrandProps) {
           compact && styles.nameCompact,
         ]}
       >
-        Maré <Text style={{ color: theme.secondary }}>LN</Text>
+        Maré <Text style={{ color: theme.primary }}>LN</Text>
       </Text>
     </View>
   );
@@ -48,7 +43,7 @@ const styles = StyleSheet.create({
     height: 34,
   },
   name: {
-    fontSize: 23,
+    fontSize: 32,
     fontWeight: typography.fontWeight.heavy,
     letterSpacing: -0.8,
   },

@@ -57,7 +57,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
+    const cleanUrl = `${API_BASE_URL.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`;
+    const response = await fetch(cleanUrl, {
       method: options.method ?? 'GET',
       headers,
       body: options.body ? JSON.stringify(options.body) : undefined,
@@ -149,5 +150,28 @@ export function updatePassword(
     method: 'PATCH',
     accessToken,
     body: data,
+  });
+}
+
+export type RecoverPasswordResponse = {
+  mensagem: string;
+  email: string;
+  token?: string;
+};
+
+export function recoverPassword(email: string): Promise<RecoverPasswordResponse> {
+  return request<RecoverPasswordResponse>('/auth/recuperar-senha', {
+    method: 'POST',
+    body: { email },
+  });
+}
+
+export function resetPassword(
+  token: string,
+  novaSenha: string,
+): Promise<{ mensagem: string }> {
+  return request<{ mensagem: string }>('/auth/redefinir-senha', {
+    method: 'POST',
+    body: { token, novaSenha },
   });
 }

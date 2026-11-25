@@ -121,7 +121,7 @@ export default function EventsMap({
       customMapStyle={MAP_STYLE}
       onMapReady={() => setReady(true)}
       showsCompass={false}
-      showsPointsOfInterest={false}
+      showsPointsOfInterests={false}
       toolbarEnabled={false}
       loadingEnabled
       moveOnMarkerPress={false}

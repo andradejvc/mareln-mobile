@@ -1,15 +1,48 @@
 // Serviço de integração HTTP com o servidor web da API
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import { images } from '@/data/images';
 import type { Category, City, EventItem } from '@/types/event';
 
-// URL base da API
-const DEFAULT_HOST = Platform.select({
-  android: 'http://10.0.2.2:3001',
-  default: 'http://localhost:3001',
-});
+// Obtém o endereço base da API considerando o ambiente de execução
+function resolveApiBaseUrl(): string {
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
 
-export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_HOST;
+  // Na Web, usa o hostname ativo no navegador
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined' && window.location?.hostname) {
+      return `http://${window.location.hostname}:3001`;
+    }
+    return (envUrl || 'http://localhost:3001').replace(/\/+$/, '');
+  }
+
+  // Se o usuário configurou explicitamente uma URL que NÃO é localhost, use-a
+  if (envUrl && !envUrl.includes('localhost') && !envUrl.includes('127.0.0.1')) {
+    return envUrl.replace(/\/+$/, '');
+  }
+
+  // No Expo Go em celular físico, obtém dinamicamente o IP da máquina pelo Metro
+  const hostUri =
+    Constants.expoConfig?.hostUri ??
+    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ??
+    Constants.experienceUrl;
+
+  const hostIp = hostUri ? hostUri.split(':')[0] : null;
+
+  if (hostIp && hostIp !== 'localhost' && hostIp !== '127.0.0.1') {
+    return `http://${hostIp}:3001`;
+  }
+
+  // Emulador Android usa 10.0.2.2 para acessar o host
+  if (Platform.OS === 'android') {
+    return 'http://10.0.2.2:3001';
+  }
+
+  // iOS simulator ou fallback
+  return (envUrl || 'http://localhost:3001').replace(/\/+$/, '');
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 // Modelos de autenticação retornados pela API
 export interface AuthUser {
@@ -263,7 +296,8 @@ export async function fetchEvents(filters?: EventQueryFilters): Promise<EventIte
   if (filters?.categoriaId !== undefined) queryParams.append('categoriaId', String(filters.categoriaId));
 
   const query = queryParams.toString();
-  const url = `${API_BASE_URL}/eventos${query ? `?${query}` : ''}`;
+  const cleanBase = API_BASE_URL.replace(/\/+$/, '');
+  const url = `${cleanBase}/eventos${query ? `?${query}` : ''}`;
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 7000);
@@ -290,7 +324,8 @@ export async function fetchEvents(filters?: EventQueryFilters): Promise<EventIte
 
 // Requisição HTTP: buscar evento por ID
 export async function fetchEventById(id: number): Promise<EventItem | null> {
-  const url = `${API_BASE_URL}/eventos/${id}`;
+  const cleanBase = API_BASE_URL.replace(/\/+$/, '');
+  const url = `${cleanBase}/eventos/${id}`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 7000);
 
@@ -320,7 +355,8 @@ export async function fetchEventById(id: number): Promise<EventItem | null> {
 
 // Requisição HTTP: login
 export async function loginUser(credentials: LoginCredentials): Promise<AuthResponse> {
-  const url = `${API_BASE_URL}/auth/login`;
+  const cleanBase = API_BASE_URL.replace(/\/+$/, '');
+  const url = `${cleanBase}/auth/login`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 7000);
 
@@ -351,7 +387,8 @@ export async function loginUser(credentials: LoginCredentials): Promise<AuthResp
 
 // Requisição HTTP: cadastro de usuário
 export async function registerUser(data: RegisterData): Promise<AuthResponse> {
-  const url = `${API_BASE_URL}/auth/register`;
+  const cleanBase = API_BASE_URL.replace(/\/+$/, '');
+  const url = `${cleanBase}/auth/register`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 7000);
 
